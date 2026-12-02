@@ -9,16 +9,44 @@ ports (8100 / 8180) and database (`var/claude/`), a short report to Juan, and a 
 **Archivos**: `CLAUDE.md`, `.gitignore`, `.env.example`, `requirements.txt`, `README.md`, `docs/`, `config/`, package folders.
 
 ### Phase 1: Foundation
-**Estado**: 🔄 En progreso
+**Estado**: ✅ Completado
 Settings from env, console tracing for every function, processing clock (Central time), approval rules YAML
 + validation, reporting export loader (CSV to read-only SQLite) and repository, export age (R-14, T-13),
 app store schema (quotes, lines, approvals, audit), FastAPI app with `/health` and `/system/info`.
+**Archivos**:
+| Archivo | Cambio |
+|---|---|
+| `app/core/logging.py` | `@traced` decorator (file, function, what it does) + console setup |
+| `app/core/settings.py` | `RQA_*` settings, sample clock default |
+| `app/core/clock.py` | Fixed/system clock in America/Chicago |
+| `app/core/rules.py` | YAML rules model, validation, `select_tier` |
+| `app/core/runtime.py` | Wires settings, rules, clock, reporting DB, app store |
+| `app/db/reporting_loader.py`, `scripts/load_reporting.py` | CSV export to `reporting.sqlite` |
+| `app/db/reporting.py` | Read-only repository (`mode=ro`), export age |
+| `app/db/app_store.py` | Quotes, lines, flags, approval steps, audit tables |
+| `app/api/deps.py`, `app/api/system.py`, `app/main.py` | App factory, `/health`, `/system/info` |
+| `tests/test_foundation.py`, `tests/test_traced_everywhere.py` | Rules edges, clock, read-only DB, export age, OOO, trace coverage |
+
+**Problemas encontrados**: FastAPI could not resolve postponed annotations through the `@traced` wrapper (422 "request missing").
+**Soluciones aplicadas**: the wrapper now carries the function's resolved signature (`inspect.signature(eval_str=True)`).
 
 ### Phase 2: Pricing + stock client
-**Estado**: ⬜ Pendiente
+**Estado**: ✅ Completado
 Money helpers (Decimal, truncate), draft intake from `draft_quotes.json`, pricing engine (R-02 to R-06,
 T-04 to T-06, T-12), stock client with timeout/backoff/retries (R-17, T-08 to T-11), reference and preview
 endpoints for Swagger.
+**Archivos**:
+| Archivo | Cambio |
+|---|---|
+| `app/services/money.py` | Decimal helpers, truncation, effective discount |
+| `app/services/drafts.py` | Draft schema + intake from JSON (stub) |
+| `app/services/pricing.py` | Contract/list/expired, discount, totals, flags |
+| `app/services/stock_client.py` | Batch calls, timeout, backoff, retries, `evaluate_stock` |
+| `app/api/reference.py`, `app/api/pricing.py`, `app/api/stock.py` | Swagger endpoints |
+| `tests/conftest.py`, `tests/test_pricing.py`, `tests/test_stock_client.py` | 10 drafts' totals, traps, retry behaviour |
+
+**Problemas encontrados**: none in the logic; live run saw 2 real 503s from the mock, both recovered on retry.
+**Soluciones aplicadas**: —
 
 ### Phase 3: Routing + flags
 **Estado**: ⬜ Pendiente

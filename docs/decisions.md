@@ -68,7 +68,7 @@ change thresholds, tiers and windows there without a code release.
 | T-15 | Boundaries: "15% or less", "over 25%", "under $25,000", "$25,000 or more" | S1 table | Comparison operators are explicit in the YAML (`gt`, `gte`) and tested at the edge | 3 |
 | T-16 | Timezones: drafts are `-05:00`, the policy speaks Central time | S1, S5 | All times are timezone-aware; "today" is computed in `America/Chicago` | 1 |
 | T-17 | Enough stock in total but no single warehouse covers the quantity (e.g. DQ-24106 L1: 40 motors, max 18 per warehouse) | `stock_fixture.json` | Not a policy flag (rule 9 only covers zero everywhere). Shown as information in the stock data, not flagged (see D-12) | 2 |
-| T-18 | `prepared_by` is a specialist (S01-S03): risk of the preparer approving their own quote | `draft_quotes.json` | Open question Q-01 | 5 |
+| T-18 | `prepared_by` is a specialist (S01-S03): risk of the preparer approving their own quote | `draft_quotes.json` | Four-eyes: the preparer cannot give the specialist sign-off (D-20) | 5 |
 
 ## 4. Expected routing for the sample drafts
 
@@ -86,7 +86,7 @@ percentages are truncated to 2 decimals.
 | DQ-24107 | C1003 (West) | 12% | 15.37 | 456.54 | approver_required | U01 | L1 expired contract | null |
 | DQ-24108 | C1009 (East) | 10% | 10.00 | 1517.40 | specialist_only | null | L1 out of stock everywhere | null |
 | DQ-24109 | C1010 (Central) | 16% | 18.36 | 1409.85 | approver_required | U04 (U02 out) | L3 confidence 0.79, L6 stale stock | null |
-| DQ-24110 | C1008 (West) | 18% | null | null | duplicate | null | none | DQ-24102 |
+| DQ-24110 | C1008 (West) | 18% | 18.00 | 132.46 | duplicate | null | none | DQ-24102 |
 
 A random 503 burst that outlasts the retries adds `{line: null, reason: "stock unavailable after retries"}` to that draft.
 
@@ -109,10 +109,11 @@ A random 503 burst that outlasts the retries adds `{line: null, reason: "stock u
 | D-13 | Authentication | Login / header | `X-User-Id` header checked against `approvers.csv`; same interface later backed by Ridgeline's identity provider | Juan | S6, S2 |
 | D-14 | Out of scope | | Notifications, emails, secure login, real SAP or IT integrations | Juan | S6 |
 | D-15 | Backup chain | One hop / follow chain | Follow `backup_approver_id` while the backup is also out (max hops in YAML); VP has no backup: stays with the VP and is flagged | Juan (VP rule), Claude (chain) | S1 §7, S6 |
-| D-16 | Values for a duplicate in `routing_results.json` | Repeat the original's numbers / null | null for `net_total`, `effective_discount_pct`, `approver_id` (it is not processed) | Claude, open for Juan (Q-02) | S2 "use null when a value doesn't apply" |
+| D-16 | Values for a duplicate in `routing_results.json` | Repeat the original's numbers / null | Repeat the original's `net_total` and `effective_discount_pct`; `approver_id` null; no new quote, approval request or any other record is created (only the audit event of the rejected intake) | Juan (Q-02) | S2, Juan in this file |
 | D-17 | "Every function prints its file, function and what it does" | Comments / runtime log | `@traced("what it does")` decorator logs `file:function - what` to the console on every call, plus a docstring | Juan (rule), Claude (decorator) | Juan's prompt |
 | D-18 | Ports and DB for live tests | | Claude: API 8100, mock 8180, `var/claude/`. Juan: 8000, 8080, `var/` | Juan | Juan's prompt |
 | D-19 | Product status (discontinued / replaced_by) | Ignore / flag | Expose in the line pricing; no draft uses a discontinued part today | Claude | S4 |
+| D-20 | Can the preparer (`prepared_by`) give the specialist sign-off? | Yes / no (four-eyes) | No: another quote specialist must sign off; the API rejects the preparer | Juan (Q-01) | Juan in this file |
 
 ## 6. Stubs and their production version
 
@@ -136,9 +137,9 @@ A random 503 burst that outlasts the retries adds `{line: null, reason: "stock u
 | httpx | Stock client with timeouts; `MockTransport` for tests |
 | pytest | Tests |
 
-## 8. Open questions for Juan
+## 8. Questions for Juan
 
-| ID | Question | Current default |
-|---|---|---|
-| Q-01 | Can the specialist who prepared the draft (`prepared_by`) also give the specialist sign-off? | Yes, any quote specialist can sign off; the preparer is recorded in the audit. Change in phase 5 if you want four-eyes |
-| Q-02 | For a duplicate, should `routing_results.json` repeat the original's totals or use null? | null (D-16) |
+| ID | Question | Claude's default | Juan's answer |
+|---|---|---|---|
+| Q-01 | Can the specialist who prepared the draft (`prepared_by`) also give the specialist sign-off? | Yes, any quote specialist | **No, they can't** (now D-20) |
+| Q-02 | For a duplicate, should `routing_results.json` repeat the original's totals or use null? | null | **The totals, but don't create a new record or anything** (now D-16) |
