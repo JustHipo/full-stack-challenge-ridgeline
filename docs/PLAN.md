@@ -85,13 +85,35 @@ system actions, `outputs/routing_results.json` (must match `docs/decisions.md` �
 **Soluciones aplicadas**: `@traced` now has generator and async-generator variants.
 
 ### Phase 5: API, roles, audit + start of the demo page
-**Estado**: ⬜ Pendiente
-List / get / approve / reject / edit (stub) quotes, `X-User-Id` roles (R-18), full audit trail (R-16),
+**Estado**: ✅ Completado
+List / get / approve / reject / edit quotes, `X-User-Id` roles (R-18), full audit trail (R-16),
 status machine (R-20), first version of the demo page.
+**Archivos**:
+| Archivo | Cambio |
+|---|---|
+| `app/core/identity.py`, `app/api/deps.py` | `Identity`, header provider (SSO-ready contract), `get_identity` (401/403) |
+| `app/services/review.py` | Status machine, four-eyes, routed approver only, versions, reject, edit (reprice + reroute) |
+| `app/api/review.py` | `/me`, `/review/queue`, `/quotes/{id}/permissions`, approve, reject, `PATCH /quotes/{id}` |
+| `app/api/pipeline.py` | Quote and audit reads now need `X-User-Id` |
+| `app/services/pipeline.py` | `build_children` / `apply_evaluation` shared with edits |
+| `app/services/routing.py` | Rules version stamped in each routing explanation |
+| `app/static/demo.html`, `app/api/demo.py` | Demo page at `/demo` (user picker, run, results, queue, quote detail, actions, audit) |
+| `tests/test_review.py` | Roles, four-eyes, backup approver, double approval, reject, edits, audit, metrics, demo page |
+
+**Problemas encontrados**: an edit built a temporary `Quote` with the same id, which SQLAlchemy tried to insert (UNIQUE error).
+**Soluciones aplicadas**: edits now build only the child rows (`build_children`) and copy totals with `apply_evaluation`.
 
 ### Phase 6: README + production
-**Estado**: ⬜ Pendiente
+**Estado**: ✅ Completado
 README with the exact headings, Mermaid production diagram, monitoring, rule changes without release, two-week plan.
+**Archivos**:
+| Archivo | Cambio |
+|---|---|
+| `README.md` | Repository, How to Run, Approach (incl. stubs and the one decision), Reliability, Production (Mermaid + bullets) |
+| `app/services/metrics.py`, `GET /metrics` | Monitoring summary incl. draft-to-approval minutes |
+
+**Problemas encontrados**: `mmdc` could not find its own Chrome when validating the diagram.
+**Soluciones aplicadas**: rendered with the system Chrome (`-p puppeteer.json`, AIOS manual MMDC-ARGOS-01); the diagram renders.
 
 ### Phase 7: Tests + end to end + demo instructions
 **Estado**: ⬜ Pendiente

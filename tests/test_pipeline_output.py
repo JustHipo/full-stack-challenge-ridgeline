@@ -63,11 +63,13 @@ def test_pipeline_endpoints(api) -> None:
     run = api.post("/pipeline/run").json()
     assert run["outcomes"]["DQ-24110"] == "duplicate"
     assert len(api.get("/pipeline/results").json()) == 10
-    assert len(api.get("/quotes").json()) == 9
-    assert api.get("/quotes/DQ-24110").status_code == 404
-    detail = api.get("/quotes/DQ-24106").json()
+    h = {"X-User-Id": "S02"}
+    assert api.get("/quotes").status_code == 401
+    assert len(api.get("/quotes", headers=h).json()) == 9
+    assert api.get("/quotes/DQ-24110", headers=h).status_code == 404
+    detail = api.get("/quotes/DQ-24106", headers=h).json()
     assert detail["approval_steps"][1]["original_assignee"] == "U02"
-    actions = [e["action"] for e in api.get("/audit", params={"entity_id": "DQ-24106"}).json()]
+    actions = [e["action"] for e in api.get("/audit", params={"entity_id": "DQ-24106"}, headers=h).json()]
     assert actions == ["quote.created", "quote.routed", "approval_step.created", "approval_step.created"]
     again = api.post("/pipeline/run").json()
     assert set(again["outcomes"].values()) == {"already_processed", "duplicate"}

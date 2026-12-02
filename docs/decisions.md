@@ -26,7 +26,7 @@ change thresholds, tiers and windows there without a code release.
 
 | ID | Rule | Source | Config key | Implemented in | Phase |
 |---|---|---|---|---|---|
-| R-01 | A quote specialist signs off every quote, even when no manager approval is needed | S1 §1, S2 | `specialist.role` | review service | 5 |
+| R-01 | A quote specialist signs off every quote, even when no manager approval is needed | S1 §1, S2 | `specialist.role` | `app/services/review.py` | 5 |
 | R-02 | Prices come only from the reporting DB; no price changes without a person | S1 §2 | n/a | `app/services/pricing.py` | 2 |
 | R-03 | Contract price when one exists and `valid_from <= today <= valid_to`, else list price | S1 §3, S6 | n/a | `pricing.py` | 2 |
 | R-04 | Contract exists but expired: list price + specialist flag on the line | S1 §4 | `specialist_review.flag_expired_contract` | `pricing.py` | 2 |
@@ -43,9 +43,9 @@ change thresholds, tiers and windows there without a code release.
 | R-15 | Duplicate: same `rfq_id` and same lines as a draft received in the last 24 h; no second approval request | S1 §11 | `duplicates.window_hours` | duplicates service | 4 |
 | R-16 | Audit every action: who, what, when, before/after values | S1 §12, S2 | n/a | audit service | 4, 5 |
 | R-17 | Stock calls retry (timeout + backoff); when exhausted, mark stock unavailable, never block or guess | S2 Part 3, S6 | env `RQA_STOCK_*` | `stock_client.py` | 2 |
-| R-18 | Only a specialist or the routed approver can approve (user ID header) | S2 Part 3, S6 | n/a | API deps | 5 |
+| R-18 | Only a specialist or the routed approver can approve (user ID header) | S2 Part 3, S6 | n/a | `app/core/identity.py`, `app/services/review.py` | 5 |
 | R-19 | Never write to SAP or the reporting DB | S2, S4 README | n/a | reporting DB opened read-only (`mode=ro`) | 1 |
-| R-20 | No quote reaches a customer without human approval | S2 | n/a | status machine | 5 |
+| R-20 | No quote reaches a customer without human approval | S2 | n/a | status machine in `app/services/review.py` | 5 |
 
 ## 3. Traps
 
@@ -121,6 +121,12 @@ A random 503 burst that outlasts the retries adds `{line: null, reason: "stock u
 | D-25 | Re-running the pipeline | Reprocess / idempotent | Idempotent on `draft_id`: stored quotes are returned as they are, nothing is re-priced or re-audited | Claude | S2 Part 3 (lost/double quotes) |
 | D-26 | Starting the demo over | Delete the DB by hand / reset endpoint | `POST /pipeline/run?fresh=true` (or `process_samples.py --fresh`) empties the app store, only when the clock is fixed, so real data can never be wiped | Claude | Demo |
 | D-27 | Who gets the specialist step | Assign one person / pool | A pool: any in-office quote specialist except the preparer (D-20); the approver step waits until the specialist signs off | Claude | S1 §1 |
+| D-28 | What an edit may change, and what happens after | Free edit / limited | Specialists only: quantities, removing a line, the discount. Never a price (R-02). The quote is re-priced from the reporting DB, stock re-checked, re-routed, approvals restarted (status back to `pending_specialist`), version + 1, audit `quote.edited` and `quote.rerouted` with before/after | Claude | S2 Part 2 "explain how an edit would reprice and reroute" |
+| D-29 | Which endpoints need `X-User-Id` | Only actions / actions + reads | Actions, quotes, audit and metrics need it. Reference data, drafts preview, system info and `POST /pipeline/run` stay open (the pipeline is a system trigger; production: service account) | Claude | R-18 |
+| D-30 | What "approved" means | Sent / ready to send | Approved by every required person and ready for someone to send from SAP; sending is out of scope (D-14) | Claude | S2 constraints |
+| D-31 | Double approvals and lost updates | Locks / optimistic version | Optimistic `version` on every quote: actions may send `expected_version` (409 if stale), and a step that is no longer pending cannot be approved again | Claude | S2 Part 3 |
+| D-32 | Can the original approver act once a backup is assigned? | Both / only the routed one | Only the routed approver (U04 for Tom's quotes); U02 is refused even if they come back early. Production: reroute on return | Claude | S2 Part 3 "only the routed approver" |
+| D-33 | Monitoring in the demo | Nothing / computed metrics | `GET /metrics`: by status and tier, flagged share, draft-to-approval minutes, waiting queue, stock retries | Claude | S2 Part 4 |
 
 ## 6. Stubs and their production version
 
@@ -130,7 +136,9 @@ A random 503 burst that outlasts the retries adds `{line: null, reason: "stock u
 | Mock stock API on localhost | Real API owned by Ridgeline IT | Same client and contract pointed at the real URL (`RQA_STOCK_API_URL`), plus a circuit breaker and metrics |
 | `reporting.sqlite` built from the CSVs | We only get a CSV export | Read-only replica / reporting DB connection with a read-only DB user |
 | SQLite app store | Demo | Postgres (SQLAlchemy URL change), migrations with Alembic |
-| Fixed processing clock | Reproducible sample run | Real clock (`RQA_NOW` unset) |
+| Fixed processing clock | Reproducible sample run | Real clock (`RQA_NOW=system`) |
+| Quote editing limited to quantities, line removal and discount | Brief allows a stub | Full editor with substitutions (for discontinued or out-of-stock parts), same reprice-and-reroute path |
+| Sending approved quotes | Out of scope (D-14) | Reviewed SAP-side integration or a person sends from SAP |
 | Draft intake from `draft_quotes.json` | Extraction team's service not available | Queue or webhook from the extraction service, idempotent on `draft_id` |
 
 ## 7. Libraries

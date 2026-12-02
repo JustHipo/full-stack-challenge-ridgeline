@@ -1,0 +1,292 @@
+<!doctype html>
+<!--
+  File: app/static/demo.html
+  Demo page for Ridgeline Quote Approvals (D-02): plain HTML + JavaScript, no framework, no build step.
+  It only calls the public API (the same endpoints Swagger shows). Every JS function logs
+  "[app/static/demo.html] name: what it does" to the browser console (D-17).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ridgeline Quote Approvals · Demo</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2430; --muted:#667085; --line:#e4e7ec; --blue:#2457c5;
+          --green:#18794e; --amber:#a15c07; --red:#b42318; --violet:#6941c6; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; gap:16px; align-items:center; padding:12px 24px; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:2; }
+  header h1 { font-size:16px; margin:0; flex:1; }
+  main { padding:20px 24px; display:grid; gap:16px; grid-template-columns: 1fr 1fr 1fr; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .wide { grid-column: 1 / -1; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:0 0 10px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; color:var(--muted); font-weight:600; }
+  td.num, th.num { text-align:right; font-variant-numeric: tabular-nums; }
+  tr.click { cursor:pointer; } tr.click:hover { background:#f0f4ff; } tr.sel { background:#e8efff; }
+  .chip { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; font-weight:600; white-space:nowrap; }
+  .specialist_only, .approved { background:#e7f6ee; color:var(--green); }
+  .approver_required, .pending_approver { background:#eef2fd; color:var(--blue); }
+  .duplicate, .cancelled { background:#f1eafd; color:var(--violet); }
+  .pending_specialist { background:#fff4e5; color:var(--amber); }
+  .rejected { background:#fdecea; color:var(--red); }
+  .flag { color:var(--amber); font-size:12.5px; } .muted { color:var(--muted); } .ok { color:var(--green); } .bad { color:var(--red); }
+  button { font:inherit; padding:6px 12px; border-radius:7px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button.primary { background:var(--blue); color:#fff; border-color:var(--blue); }
+  button.danger { color:var(--red); border-color:#f3c2bd; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  input, select { font:inherit; padding:5px 8px; border:1px solid var(--line); border-radius:7px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
+  dl { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; margin:0; } dt { color:var(--muted); }
+  #toast { position:fixed; right:20px; bottom:20px; padding:10px 14px; border-radius:8px; background:var(--ink); color:#fff; display:none; max-width:420px; }
+  .timeline li { margin-bottom:6px; } .timeline code { font-size:12px; white-space:pre-wrap; word-break:break-all; color:var(--muted); }
+  .pending, .waiting { background:#f2f4f7; color:var(--muted); }
+  .hint { font-size:12px; color:var(--muted); }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } .wide, main > section { grid-column: 1 / -1 !important; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ridgeline Quote Approvals <span class="muted">· demo</span></h1>
+  <label>Acting as <select id="user"></select></label>
+  <span id="me" class="muted"></span>
+  <a href="/docs" target="_blank">Swagger</a>
+</header>
+<main>
+  <section class="card">
+    <h2>System</h2>
+    <dl id="system"></dl>
+  </section>
+  <section class="card">
+    <h2>Run</h2>
+    <div class="row"><button class="primary" id="runFresh">Process sample drafts (fresh)</button></div>
+    <div class="row"><button id="runAgain">Re-run (idempotent)</button><button id="refresh">Refresh</button></div>
+    <p class="hint">Fresh empties the demo store (only allowed with the fixed demo clock) and writes outputs/routing_results.json.</p>
+  </section>
+  <section class="card">
+    <h2>Monitoring</h2>
+    <dl id="metrics"><dt class="muted">Pick a user to see metrics</dt></dl>
+  </section>
+
+  <section class="card wide">
+    <h2>Routing results <span class="muted">(outputs/routing_results.json)</span></h2>
+    <table id="results"><thead><tr><th>Draft</th><th>Status</th><th class="num">Net total</th><th class="num">Eff. discount</th><th>Approver</th><th>Specialist review flags</th><th>Duplicate of</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section class="card">
+    <h2>My queue</h2>
+    <div id="queue" class="muted">Pick a user.</div>
+  </section>
+  <section class="card" style="grid-column: span 2">
+    <h2>Quotes</h2>
+    <table id="quotes"><thead><tr><th>Draft</th><th>Status</th><th>Tier</th><th class="num">Net</th><th class="num">Eff. %</th><th>Approver</th><th class="num">Flags</th><th class="num">v</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section class="card wide" id="detailCard" style="display:none">
+    <h2>Quote <span id="dTitle"></span></h2>
+    <div id="detail"></div>
+  </section>
+</main>
+<div id="toast"></div>
+<script>
+const FILE = "app/static/demo.html";
+let USERS = [], ME = null, SELECTED = null;
+
+function T(name, what) { console.log(`[${FILE}] ${name}: ${what}`); }
+
+function $(id) { T("$", "finds an element by id"); return document.getElementById(id); }
+
+function esc(v) { T("esc", "escapes text for safe HTML"); return String(v ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+function money(v) { T("money", "shows an already-truncated number with 2 decimals"); return v === null || v === undefined ? "—" : Number(v).toFixed(2); }
+
+function chip(s) { T("chip", "renders a status chip"); return s ? `<span class="chip ${esc(s)}">${esc(s.replace("_", " "))}</span>` : ""; }
+
+function toast(msg, bad) {
+  T("toast", "shows a short message");
+  const t = $("toast"); t.textContent = msg; t.style.background = bad ? "var(--red)" : "var(--ink)";
+  t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 4000);
+}
+
+async function api(path, opts = {}) {
+  T("api", `calls ${opts.method || "GET"} ${path} with X-User-Id`);
+  const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+  if ($("user").value) headers["X-User-Id"] = $("user").value;
+  const res = await fetch(path, { ...opts, headers });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`${res.status}: ${body.detail ? JSON.stringify(body.detail) : res.statusText}`);
+  return body;
+}
+
+async function loadUsers() {
+  T("loadUsers", "loads the user picker from approvers.csv");
+  USERS = await api("/reference/approvers");
+  $("user").innerHTML = `<option value="">(nobody)</option>` + USERS.map(u =>
+    `<option value="${u.approver_id}">${u.approver_id} · ${esc(u.name)} · ${u.role}${u.region !== "ALL" ? " " + u.region : ""}${u.out_of_office_today ? " · OUT today" : ""}</option>`).join("");
+  $("user").value = localStorage.getItem("rqa-user") || "S02";
+}
+
+async function loadSystem() {
+  T("loadSystem", "shows clock, export age and stock API reachability");
+  const [info, stock] = await Promise.all([api("/system/info"), api("/stock-api/health")]);
+  const ex = info.reporting_export;
+  $("system").innerHTML = `
+    <dt>Clock</dt><dd>${esc(info.clock.now)} <span class="muted">(${info.clock.mode})</span></dd>
+    <dt>Export</dt><dd>${ex.age_hours} h old · limit ${ex.max_age_hours} h · <b class="${ex.stale ? "bad" : "ok"}">${ex.stale ? "STALE" : "fresh"}</b></dd>
+    <dt>Stock API</dt><dd><b class="${stock.reachable ? "ok" : "bad"}">${stock.reachable ? "reachable" : "unreachable"}</b> <span class="muted">${esc(stock.url)}</span></dd>
+    <dt>Retries</dt><dd>${info.stock_api.max_attempts} attempts · ${info.stock_api.timeout_s}s timeout</dd>
+    <dt>Rules</dt><dd>${info.rules.tiers.map(t => `${t.name}: ${t.when_any.join(" or ")}`).join("<br>")}</dd>`;
+}
+
+async function loadResults() {
+  T("loadResults", "renders routing_results.json");
+  const tb = $("results").querySelector("tbody");
+  try {
+    const rows = await api("/pipeline/results");
+    tb.innerHTML = rows.map(r => `<tr class="click" data-id="${r.draft_id}">
+      <td><b>${r.draft_id}</b></td><td>${chip(r.status)}</td>
+      <td class="num">${money(r.net_total)}</td><td class="num">${money(r.effective_discount_pct)}%</td>
+      <td>${esc(r.approver_id ?? "—")}</td>
+      <td>${r.specialist_review_flags.map(f => `<div class="flag">⚑ ${f.line === null ? "quote" : "line " + f.line}: ${esc(f.reason)}</div>`).join("") || '<span class="muted">none</span>'}</td>
+      <td>${esc(r.duplicate_of ?? "—")}</td></tr>`).join("");
+    tb.querySelectorAll("tr.click").forEach(tr => tr.onclick = () => showQuote(tr.dataset.id));
+  } catch (e) { tb.innerHTML = `<tr><td colspan="7" class="muted">Not processed yet: click “Process sample drafts”.</td></tr>`; }
+}
+
+async function loadQuotes() {
+  T("loadQuotes", "renders stored quotes and the caller's queue");
+  if (!$("user").value) { $("quotes").querySelector("tbody").innerHTML = ""; $("queue").textContent = "Pick a user."; return; }
+  const [quotes, queue] = await Promise.all([api("/quotes"), api("/review/queue")]);
+  const tb = $("quotes").querySelector("tbody");
+  tb.innerHTML = quotes.map(q => `<tr class="click ${q.draft_id === SELECTED ? "sel" : ""}" data-id="${q.draft_id}">
+    <td><b>${q.draft_id}</b></td><td>${chip(q.status)}</td><td>${esc(q.tier)}</td>
+    <td class="num">${q.net_total}</td><td class="num">${q.effective_discount_pct}</td><td>${esc(q.approver_id ?? "—")}</td>
+    <td class="num">${q.flag_count || ""}</td><td class="num">${q.version}</td></tr>`).join("");
+  tb.querySelectorAll("tr.click").forEach(tr => tr.onclick = () => showQuote(tr.dataset.id));
+  $("queue").innerHTML = queue.length ? queue.map(q => `<div class="row"><a href="#" data-id="${q.draft_id}">${q.draft_id}</a> ${chip(q.status)} <span class="muted">$${q.net_total} · ${q.effective_discount_pct}%</span></div>`).join("")
+    : `<span class="muted">Nothing waiting for ${esc($("user").value)}.</span>`;
+  $("queue").querySelectorAll("a").forEach(a => a.onclick = ev => { ev.preventDefault(); showQuote(a.dataset.id); });
+}
+
+async function loadMetrics() {
+  T("loadMetrics", "shows draft-to-approval times and queues");
+  if (!$("user").value) return;
+  const m = await api("/metrics");
+  const t = m.minutes_draft_to_final_approval;
+  $("metrics").innerHTML = `
+    <dt>By status</dt><dd>${Object.entries(m.quotes_by_status).map(([k, v]) => `${chip(k)} ${v}`).join(" ") || "—"}</dd>
+    <dt>Draft → approval</dt><dd>${t.count ? `avg ${t.avg} min · median ${t.median} · max ${t.max} (${t.count})` : "no approvals yet"}</dd>
+    <dt>Waiting now</dt><dd>${m.waiting_now.length}</dd>
+    <dt>Flagged</dt><dd>${m.quotes_with_specialist_flags} quotes · ${m.duplicates_detected} duplicate(s)</dd>
+    <dt>Stock API</dt><dd>${m.stock_api.calls_needing_retry} call(s) retried · ${m.stock_api.quotes_with_stock_unavailable} unavailable</dd>`;
+}
+
+async function showQuote(id) {
+  T("showQuote", `opens the detail of ${id}`);
+  SELECTED = id; $("detailCard").style.display = "block"; $("dTitle").textContent = id;
+  if (!$("user").value) { $("detail").innerHTML = `<p class="muted">Pick a user to see quote details.</p>`; return; }
+  let q, perms, audit;
+  try { [q, perms, audit] = await Promise.all([api(`/quotes/${id}`), api(`/quotes/${id}/permissions`), api(`/audit?entity_id=${id}`)]); }
+  catch (e) {
+    audit = await api(`/audit?entity_id=${id}`).catch(() => []);
+    $("detail").innerHTML = `<p>${esc(id)} is not stored (duplicates create no quote).</p>${auditHtml(audit)}`; return;
+  }
+  const r = q.routing_explanation;
+  $("detail").innerHTML = `
+    <div class="row">${chip(q.status)} <b>$${q.net_total}</b> net · <b>${q.effective_discount_pct}%</b> effective (proposed ${q.proposed_discount_pct}%) · list $${q.list_total} · customer ${esc(q.customer_id)} · prepared by ${esc(q.prepared_by)} · v${q.version}</div>
+    <p><b>Routing:</b> tier <b>${esc(r.tier)}</b> ${r.matched_conditions.length ? "because " + r.matched_conditions.map(esc).join(" and ") : "(default tier)"}
+       ${r.approver_id ? ` → approver <b>${esc(r.approver_id)}</b>` : " → specialist sign-off only"}
+       ${r.backup_hops.map(h => `<br><span class="flag">↪ ${esc(h.reason)} → backup ${esc(h.to)}</span>`).join("")}
+       <br><span class="muted">Specialist sign-off: any of ${esc(r.eligible_specialists.join(", "))} (not the preparer)</span></p>
+    ${q.specialist_review_flags.length ? `<p>${q.specialist_review_flags.map(f => `<span class="flag">⚑ ${f.line === null ? "quote" : "line " + f.line}: ${esc(f.reason)}</span>`).join("<br>")}</p>` : ""}
+    <table><thead><tr><th>#</th><th>Part</th><th>Description</th><th class="num">Qty</th><th>Price source</th><th class="num">List</th><th class="num">Unit</th><th class="num">Line net</th><th>Stock</th></tr></thead><tbody>
+    ${q.lines.map(l => `<tr><td>${l.line}</td><td>${esc(l.part_number)}</td><td>${esc(l.description)}<div class="muted">conf ${l.extraction_confidence}</div></td>
+      <td class="num">${l.quantity} ${esc(l.unit)}</td><td>${esc(l.price_source)}</td><td class="num">${l.list_price ?? "—"}</td><td class="num">${l.unit_price ?? "—"}</td>
+      <td class="num">${l.line_net_total ?? "—"}</td><td>${stockHtml(l.stock)}</td></tr>`).join("")}</tbody></table>
+    <h2 style="margin-top:14px">Approval steps</h2>
+    ${q.approval_steps.map(s => `<div class="row">${s.sequence}. ${esc(s.kind)} ${chip(s.status)} ${s.assigned_to ? "assigned to <b>" + esc(s.assigned_to) + "</b>" : ""}
+      ${s.original_assignee && s.original_assignee !== s.assigned_to ? `<span class="muted">(originally ${esc(s.original_assignee)})</span>` : ""}
+      ${s.decided_by ? ` · by ${esc(s.decided_by)} at ${esc(s.decided_at)}` : ""} <span class="muted">${esc(s.comment ?? "")}</span></div>`).join("")}
+    <h2 style="margin-top:14px">Actions as ${esc($("user").value)}</h2>
+    <p class="hint">${esc(perms.reason)}</p>
+    <div class="row"><input id="comment" placeholder="comment / rejection reason" size="40">
+      <button class="primary" id="btnApprove" ${perms.can_approve ? "" : "disabled"}>Approve</button>
+      <button class="danger" id="btnReject" ${perms.can_reject ? "" : "disabled"}>Reject</button></div>
+    <div class="row">Edit: discount <input id="eDisc" size="5" placeholder="${q.proposed_discount_pct}">
+      line <select id="eLine">${q.lines.map(l => `<option>${l.line}</option>`).join("")}</select> qty <input id="eQty" size="5">
+      <label><input type="checkbox" id="eRemove"> remove line</label>
+      <button id="btnEdit" ${perms.can_edit ? "" : "disabled"}>Edit, reprice and reroute</button></div>
+    ${auditHtml(audit)}`;
+  $("btnApprove").onclick = () => act("approve", id, q.version);
+  $("btnReject").onclick = () => act("reject", id, q.version);
+  $("btnEdit").onclick = () => editQuote(id, q.version);
+  loadQuotes();
+}
+
+function stockHtml(s) {
+  T("stockHtml", "summarizes a line's stock reading");
+  if (!s || !s.status) return "—";
+  const w = s.warehouses ? Object.entries(s.warehouses).map(([k, v]) => `${k} ${v}`).join(" · ") : "";
+  const cls = s.status === "in_stock" && !s.stale ? "ok" : "bad";
+  return `<b class="${cls}">${esc(s.status.replaceAll("_", " "))}</b>${s.stale ? ' <b class="bad">stale</b>' : ""}<div class="muted">${w}${s.age_hours != null ? ` · ${s.age_hours} h old` : ""}</div>`;
+}
+
+function auditHtml(events) {
+  T("auditHtml", "renders the audit timeline for a quote");
+  return `<h2 style="margin-top:14px">Audit</h2><ol class="timeline">${events.map(e => `<li><b>${esc(e.action)}</b> by <b>${esc(e.actor)}</b> at ${esc(e.at)}
+    ${e.before ? `<br><code>before ${esc(JSON.stringify(e.before))}</code>` : ""}${e.after ? `<br><code>after ${esc(JSON.stringify(e.after))}</code>` : ""}</li>`).join("")}</ol>`;
+}
+
+async function act(kind, id, version) {
+  T("act", `sends ${kind} for ${id}`);
+  const text = $("comment").value;
+  const body = kind === "approve" ? { comment: text || null, expected_version: version } : { reason: text, expected_version: version };
+  try { await api(`/quotes/${id}/${kind}`, { method: "POST", body: JSON.stringify(body) }); toast(`${id}: ${kind} done`); }
+  catch (e) { toast(e.message, true); }
+  await refreshAll(); showQuote(id);
+}
+
+async function editQuote(id, version) {
+  T("editQuote", `edits ${id}: reprice and reroute`);
+  const body = { expected_version: version, lines: [], comment: $("comment").value || null };
+  if ($("eDisc").value) body.proposed_discount_pct = $("eDisc").value;
+  if ($("eRemove").checked) body.lines.push({ line: +$("eLine").value, remove: true });
+  else if ($("eQty").value) body.lines.push({ line: +$("eLine").value, quantity: $("eQty").value });
+  try { await api(`/quotes/${id}`, { method: "PATCH", body: JSON.stringify(body) }); toast(`${id}: edited, repriced and rerouted`); }
+  catch (e) { toast(e.message, true); }
+  await refreshAll(); showQuote(id);
+}
+
+async function run(fresh) {
+  T("run", `processes the sample drafts (fresh=${fresh})`);
+  try {
+    const r = await api(`/pipeline/run?fresh=${fresh}`, { method: "POST" });
+    const counts = Object.values(r.outcomes).reduce((a, o) => (a[o] = (a[o] || 0) + 1, a), {});
+    toast("Pipeline: " + Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", "));
+  } catch (e) { toast(e.message, true); }
+  SELECTED = null; $("detailCard").style.display = "none"; await refreshAll();
+}
+
+async function refreshAll() {
+  T("refreshAll", "reloads every panel");
+  const who = USERS.find(u => u.approver_id === $("user").value);
+  $("me").textContent = who ? `${who.name} (${who.role})` : "";
+  await Promise.all([loadSystem(), loadResults(), loadQuotes(), loadMetrics()]).catch(e => toast(e.message, true));
+}
+
+async function init() {
+  T("init", "starts the demo page");
+  await loadUsers();
+  $("user").onchange = () => { localStorage.setItem("rqa-user", $("user").value); refreshAll(); if (SELECTED) showQuote(SELECTED); };
+  $("runFresh").onclick = () => run(true);
+  $("runAgain").onclick = () => run(false);
+  $("refresh").onclick = refreshAll;
+  await refreshAll();
+}
+
+init();
+</script>
+</body>
+</html>

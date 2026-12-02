@@ -56,38 +56,59 @@ def result_from_quote(quote: Quote, outcome: str) -> ProcessResult:
     )
 
 
-@traced("Turns an evaluation into stored rows: quote, lines, flags and approval steps", level=logging.DEBUG)
-def build_quote(evaluation: QuoteEvaluation, processed_at: Any) -> Quote:
-    """Return the Quote with its children (not yet added to a session)."""
+@traced("Builds the child rows of a quote (lines, flags, approval steps) from an evaluation", level=logging.DEBUG)
+def build_children(evaluation: QuoteEvaluation) -> tuple[list[QuoteLine], list[QuoteFlag], list[ApprovalStep]]:
+    """Return new, unattached rows; used at creation and when an edit replaces them."""
     draft, priced, routing = evaluation.draft, evaluation.priced, evaluation.routing
-    quote = Quote(
-        draft_id=draft.draft_id, rfq_id=draft.rfq_id, customer_id=draft.customer_id, prepared_by=draft.prepared_by,
-        draft_created_at=draft.created_at, processed_at=processed_at, status="pending_specialist",
-        routing_status=routing.routing_status, tier=routing.tier, proposed_discount_pct=draft.proposed_discount_pct,
-        list_total=priced.list_total, net_total=priced.net_total, effective_discount_pct=priced.effective_discount_pct,
-        approver_id=routing.approver_id, lines_signature=lines_signature(draft),
-        routing_explanation=routing.to_dict(), version=1,
-    )
-    for ln in priced.lines:
-        quote.lines.append(QuoteLine(
+    lines = [
+        QuoteLine(
             line=ln.line, part_number=ln.part_number, description=ln.description, quantity=ln.quantity,
             unit=ln.unit, extraction_confidence=ln.extraction_confidence, price_source=ln.price_source,
             list_price=ln.list_price, unit_price=ln.unit_price, net_unit_price=ln.net_unit_price,
             line_list_total=ln.line_list_total, line_net_total=ln.line_net_total,
             stock=evaluation.stock[ln.line].to_dict(),
-        ))
-    for f in evaluation.flags:
-        quote.flags.append(QuoteFlag(line=f.line, code=f.code, reason=f.reason))
-    quote.steps.append(ApprovalStep(
+        )
+        for ln in priced.lines
+    ]
+    flags = [QuoteFlag(line=f.line, code=f.code, reason=f.reason) for f in evaluation.flags]
+    steps = [ApprovalStep(
         sequence=1, kind="specialist", required_role="quote_specialist", assigned_to=None,
         original_assignee=None, status="pending",
         comment=f"any of {routing.eligible_specialists} (not the preparer {draft.prepared_by})",
-    ))
+    )]
     if routing.routing_status == "approver_required":
-        quote.steps.append(ApprovalStep(
+        steps.append(ApprovalStep(
             sequence=2, kind="approver", required_role=routing.required_role or "", assigned_to=routing.approver_id,
             original_assignee=routing.original_approver_id, status="waiting",
         ))
+    return lines, flags, steps
+
+
+@traced("Copies an evaluation's totals and routing onto a quote row", level=logging.DEBUG)
+def apply_evaluation(quote: Quote, evaluation: QuoteEvaluation) -> None:
+    """Set the priced and routed fields (shared by creation and edits)."""
+    draft, priced, routing = evaluation.draft, evaluation.priced, evaluation.routing
+    quote.proposed_discount_pct = draft.proposed_discount_pct
+    quote.list_total, quote.net_total = priced.list_total, priced.net_total
+    quote.effective_discount_pct = priced.effective_discount_pct
+    quote.routing_status, quote.tier, quote.approver_id = routing.routing_status, routing.tier, routing.approver_id
+    quote.lines_signature = lines_signature(draft)
+    quote.routing_explanation = routing.to_dict()
+
+
+@traced("Turns an evaluation into stored rows: quote, lines, flags and approval steps", level=logging.DEBUG)
+def build_quote(evaluation: QuoteEvaluation, processed_at: Any) -> Quote:
+    """Return the Quote with its children (not yet added to a session)."""
+    draft = evaluation.draft
+    quote = Quote(
+        draft_id=draft.draft_id, rfq_id=draft.rfq_id, customer_id=draft.customer_id, prepared_by=draft.prepared_by,
+        draft_created_at=draft.created_at, processed_at=processed_at, status="pending_specialist", version=1,
+    )
+    apply_evaluation(quote, evaluation)
+    lines, flags, steps = build_children(evaluation)
+    quote.lines.extend(lines)
+    quote.flags.extend(flags)
+    quote.steps.extend(steps)
     return quote
 
 

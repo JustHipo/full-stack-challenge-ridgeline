@@ -2,7 +2,7 @@
 
 Runs the pipeline over the sample drafts and writes ``outputs/routing_results.json`` (Deliverable 1),
 and exposes read-only views of stored quotes and the audit log so each run can be checked in Swagger.
-Approve / reject / edit endpoints arrive in phase 5.
+Reading quotes and the audit log needs X-User-Id; actions live in app/api/review.py.
 """
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_runtime, get_session
+from app.api.deps import get_identity, get_runtime, get_session
+from app.core.identity import Identity
 from app.core.logging import get_logger, traced
 from app.core.runtime import Runtime
 from app.db.app_store import Base, Quote
@@ -65,7 +66,7 @@ def read_results(runtime: Runtime = Depends(get_runtime)) -> list[dict[str, Any]
 @router.get("/quotes", summary="List stored quotes (read-only)")
 @traced("Lists stored quotes with optional status / approver filters")
 def get_quotes(status: str | None = None, approver_id: str | None = None,
-               runtime: Runtime = Depends(get_runtime), session: Session = Depends(get_session)) -> list[dict[str, Any]]:
+               identity: Identity = Depends(get_identity), runtime: Runtime = Depends(get_runtime), session: Session = Depends(get_session)) -> list[dict[str, Any]]:
     """Duplicates never appear here: they are not stored (D-16)."""
     places = runtime.rules.money.display_decimals
     return [quote_summary(q, places) for q in list_quotes(session, status, approver_id)]
@@ -73,8 +74,8 @@ def get_quotes(status: str | None = None, approver_id: str | None = None,
 
 @router.get("/quotes/{draft_id}", summary="Stored quote detail: lines, stock, flags, approval steps, routing")
 @traced("Returns one stored quote in full")
-def get_quote(draft_id: str, runtime: Runtime = Depends(get_runtime), session: Session = Depends(get_session)) -> dict[str, Any]:
-    """404 when the quote is not stored (for example a duplicate)."""
+def get_quote(draft_id: str, identity: Identity = Depends(get_identity), runtime: Runtime = Depends(get_runtime), session: Session = Depends(get_session)) -> dict[str, Any]:
+    """404 when the quote is not stored (for example a duplicate). Needs X-User-Id."""
     quote = session.get(Quote, draft_id)
     if quote is None:
         raise HTTPException(status_code=404, detail=f"quote {draft_id} not stored")
@@ -83,6 +84,6 @@ def get_quote(draft_id: str, runtime: Runtime = Depends(get_runtime), session: S
 
 @router.get("/audit", summary="Audit log, oldest first (optionally for one draft)")
 @traced("Lists audit events")
-def get_audit(entity_id: str | None = None, session: Session = Depends(get_session)) -> list[dict[str, Any]]:
+def get_audit(entity_id: str | None = None, identity: Identity = Depends(get_identity), session: Session = Depends(get_session)) -> list[dict[str, Any]]:
     """Every action with who, what, when, before and after (R-16)."""
     return [audit.event_to_dict(e) for e in audit.list_events(session, entity_id)]

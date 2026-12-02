@@ -45,6 +45,7 @@ class RoutingDecision:
     hops: list[BackupHop] = field(default_factory=list)
     flags: list[LineFlag] = field(default_factory=list)
     eligible_specialists: list[str] = field(default_factory=list)
+    rules: dict[str, Any] = field(default_factory=dict)
 
     @traced("Converts a routing decision to a JSON-ready explanation", level=logging.DEBUG)
     def to_dict(self) -> dict[str, Any]:
@@ -55,6 +56,7 @@ class RoutingDecision:
             "approver_id": self.approver_id,
             "backup_hops": [{"from": h.from_id, "to": h.to_id, "reason": h.reason} for h in self.hops],
             "eligible_specialists": self.eligible_specialists,
+            "rules": self.rules,
             "flags": [{"line": f.line, "code": f.code, "reason": f.reason} for f in self.flags],
         }
 
@@ -113,6 +115,7 @@ def route_quote(
 ) -> RoutingDecision:
     """Return the routing decision for one quote."""
     tier, matched = rules.select_tier(effective_discount_pct, net_total)
+    stamp = {"version": rules.version, "source": rules.source_path}
     specialists = eligible_specialists(repo, rules, prepared_by, today)
     flags: list[LineFlag] = []
     if not specialists:
@@ -121,7 +124,7 @@ def route_quote(
     if tier.approver_role is None:
         return RoutingDecision(
             tier=tier.name, routing_status="specialist_only", required_role=None, matched_conditions=matched,
-            original_approver_id=None, approver_id=None, flags=flags, eligible_specialists=specialists,
+            original_approver_id=None, approver_id=None, flags=flags, eligible_specialists=specialists, rules=stamp,
         )
 
     region = customer_region if tier.match_customer_region else None
@@ -132,11 +135,11 @@ def route_quote(
         return RoutingDecision(
             tier=tier.name, routing_status="approver_required", required_role=tier.approver_role,
             matched_conditions=matched, original_approver_id=None, approver_id=None, flags=flags,
-            eligible_specialists=specialists,
+            eligible_specialists=specialists, rules=stamp,
         )
     final, hops, backup_flags = apply_backups(repo, rules, primary, today)
     return RoutingDecision(
         tier=tier.name, routing_status="approver_required", required_role=tier.approver_role,
         matched_conditions=matched, original_approver_id=primary.approver_id, approver_id=final.approver_id,
-        hops=hops, flags=flags + backup_flags, eligible_specialists=specialists,
+        hops=hops, flags=flags + backup_flags, eligible_specialists=specialists, rules=stamp,
     )
