@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     stock_max_attempts: int = Field(default=3, ge=1, le=10)
     stock_backoff_base_s: float = Field(default=0.25, ge=0)
     stock_backoff_max_s: float = Field(default=2.0, ge=0)
+    stock_circuit_failure_threshold: int = Field(default=3, ge=1)
+    stock_circuit_cooldown_s: float = Field(default=30.0, ge=0)
 
     # Processing clock (D-11). An ISO timestamp fixes "now"; the word "system" uses the real clock.
     now: str = Field(default=SAMPLE_NOW)

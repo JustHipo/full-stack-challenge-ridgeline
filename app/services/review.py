@@ -24,6 +24,7 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.identity import Identity
 from app.core.logging import traced
@@ -89,6 +90,16 @@ def check_version(quote: Quote, expected_version: int | None) -> None:
         raise ReviewError(409, f"quote changed: version is {quote.version}, you sent {expected_version}; reload it")
 
 
+@traced("Commits, turning a concurrent change (stale version) into a 409")
+def commit_or_conflict(session: Session, draft_id: str) -> None:
+    """The database-level guard against double approvals: the UPDATE matches only the version we read."""
+    try:
+        session.commit()
+    except StaleDataError as exc:
+        session.rollback()
+        raise ReviewError(409, f"quote {draft_id} was changed by someone else at the same time; reload it") from exc
+
+
 @traced("Loads a quote or raises 404")
 def load_quote(session: Session, draft_id: str) -> Quote:
     """Return the stored quote."""
@@ -128,7 +139,7 @@ def approve(
                  details={"why_allowed": reason, "role": identity.role})
     audit.record(session, at=now, actor=identity.user_id, action="quote.status_changed", entity_type="quote",
                  entity_id=quote.draft_id, before=before, after=quote_snapshot(quote))
-    session.commit()
+    commit_or_conflict(session, quote.draft_id)
     return quote
 
 
@@ -160,7 +171,7 @@ def reject(
                  details={"why_allowed": why, "role": identity.role})
     audit.record(session, at=now, actor=identity.user_id, action="quote.status_changed", entity_type="quote",
                  entity_id=quote.draft_id, before=before, after=quote_snapshot(quote))
-    session.commit()
+    commit_or_conflict(session, quote.draft_id)
     return quote
 
 
@@ -232,7 +243,7 @@ def edit(
     audit.record(session, at=now, actor=identity.user_id, action="quote.rerouted", entity_type="quote",
                  entity_id=quote.draft_id, before={"approver_id": before["approver_id"], "tier": before["tier"]},
                  after={"approver_id": quote.approver_id, "tier": quote.tier}, details=quote.routing_explanation)
-    session.commit()
+    commit_or_conflict(session, quote.draft_id)
     return quote
 
 

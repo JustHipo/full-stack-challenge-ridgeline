@@ -115,7 +115,22 @@ README with the exact headings, Mermaid production diagram, monitoring, rule cha
 **Problemas encontrados**: `mmdc` could not find its own Chrome when validating the diagram.
 **Soluciones aplicadas**: rendered with the system Chrome (`-p puppeteer.json`, AIOS manual MMDC-ARGOS-01); the diagram renders.
 
-### Phase 7: Tests + end to end + demo instructions
-**Estado**: ⬜ Pendiente
+### Phase 7: Tests + end to end + demo instructions (reliability pass)
+**Estado**: ✅ Completado
 Tests per tier, backup, duplicate, stock failures, end-to-end over the 10 drafts, finished demo page and the
 demo script (what to run, what to look for).
+**Archivos**:
+| Archivo | Cambio |
+|---|---|
+| `app/db/app_store.py` | Optimistic lock (`version_id_col`) + SQLite busy timeout |
+| `app/services/review.py` | `commit_or_conflict`: concurrent change -> 409 |
+| `app/services/stock_client.py` | `parse_batch` validation (malformed = retry), circuit breaker, `circuit_state` |
+| `app/services/flags.py` | Honest wording when the circuit skipped the call |
+| `app/services/pipeline.py` | Per-draft failure isolation (`record_failure`), concurrent insert handling |
+| `app/core/settings.py`, `app/main.py`, `app/api/stock.py`, `.env.example` | Circuit settings, health shows circuit state |
+| `tests/test_reliability.py` | Stale session 409, 8-thread race, malformed bodies, circuit breaker, failure isolation, concurrent insert |
+| `tests/test_end_to_end.py` | Real mock subprocess: healthy, 30% 503, 100% 503, timeouts, full HTTP flow |
+| `docs/DEMO.md`, `README.md` | Demo script and reliability notes |
+
+**Problemas encontrados**: the thread test first used S02, who prepared DQ-24105 (four-eyes answered 403 correctly).
+**Soluciones aplicadas**: the test uses S01 and S03.

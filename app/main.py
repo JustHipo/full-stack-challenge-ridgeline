@@ -24,6 +24,7 @@ def attach_stock_client(runtime: Runtime) -> StockClient:
     client = StockClient(
         base_url=s.stock_api_url, timeout_s=s.stock_timeout_s, max_attempts=s.stock_max_attempts,
         backoff_base_s=s.stock_backoff_base_s, backoff_max_s=s.stock_backoff_max_s,
+        circuit_failure_threshold=s.stock_circuit_failure_threshold, circuit_cooldown_s=s.stock_circuit_cooldown_s,
     )
     runtime.extras["stock_client"] = client
     return client

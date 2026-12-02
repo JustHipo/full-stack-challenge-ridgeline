@@ -31,7 +31,9 @@ def stock_flags(lookup: StockLookup, checks: dict[int, StockCheck], max_age_hour
     """R-12, R-13, R-17. Unavailability is ONE whole-quote flag, not one per line."""
     flags: list[LineFlag] = []
     if lookup.unavailable:
-        flags.append(LineFlag(None, "stock_unavailable", f"stock unavailable after retries ({lookup.attempts} attempts)"))
+        detail = (f"{lookup.attempts} attempts" if lookup.attempts
+                  else "stock API circuit open after repeated failures, call skipped")
+        flags.append(LineFlag(None, "stock_unavailable", f"stock unavailable after retries ({detail})"))
     for line, check in sorted(checks.items()):
         if check.status == "not_found":
             flags.append(LineFlag(line, "stock_not_found", f"part {check.part_number} not found in stock API"))

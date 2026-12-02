@@ -85,6 +85,11 @@ class Quote(Base):
     routing_explanation: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     version: Mapped[int] = mapped_column(Integer, default=1)
 
+    # Optimistic locking (D-31): every UPDATE of a quote says "WHERE version = <the version I read>".
+    # If someone else changed the quote in between, 0 rows match and SQLAlchemy raises StaleDataError,
+    # which the review service turns into 409. The service sets the new version itself (+1 per change).
+    __mapper_args__ = {"version_id_col": version, "version_id_generator": False}
+
     lines: Mapped[list["QuoteLine"]] = relationship(back_populates="quote", cascade="all, delete-orphan", order_by="QuoteLine.line")
     flags: Mapped[list["QuoteFlag"]] = relationship(back_populates="quote", cascade="all, delete-orphan")
     steps: Mapped[list["ApprovalStep"]] = relationship(back_populates="quote", cascade="all, delete-orphan", order_by="ApprovalStep.sequence")
@@ -171,6 +176,7 @@ def make_engine(url: str) -> Engine:
     if url.startswith("sqlite:///"):
         Path(url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
         connect_args["check_same_thread"] = False
+        connect_args["timeout"] = 15  # wait for a concurrent writer instead of failing with "database is locked"
     engine = create_engine(url, connect_args=connect_args, future=True)
     if url.startswith("sqlite"):
 

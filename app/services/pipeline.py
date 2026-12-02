@@ -17,6 +17,7 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger, traced
@@ -35,13 +36,13 @@ class ProcessResult:
     """What happened to one draft (one entry of routing_results.json)."""
 
     draft_id: str
-    status: str  # specialist_only | approver_required | duplicate | rejected
+    status: str  # specialist_only | approver_required | duplicate | rejected | error
     net_total: Decimal | None
     effective_discount_pct: Decimal | None
     approver_id: str | None
     flags: list[dict[str, Any]] = field(default_factory=list)
     duplicate_of: str | None = None
-    outcome: str = "stored"  # stored | already_processed | duplicate | rejected
+    outcome: str = "stored"  # stored | already_processed | duplicate | rejected | failed
     detail: str | None = None
 
 
@@ -158,7 +159,12 @@ def process_draft(runtime: Runtime, session: Session, draft: Draft, stock_client
 
     quote = build_quote(evaluation, now)
     session.add(quote)
-    session.flush()
+    try:
+        session.flush()
+    except IntegrityError:
+        # Another worker stored the same draft_id between our check and our insert: keep theirs.
+        session.rollback()
+        return result_from_quote(session.get(Quote, draft.draft_id), "already_processed")
     audit.record(session, at=now, actor=audit.SYSTEM_ACTOR, action="quote.created", entity_type="quote",
                  entity_id=quote.draft_id, before=None, after=quote_snapshot(quote),
                  details={"stock_attempts": evaluation.lookup.attempts, "stock_errors": evaluation.lookup.errors})
@@ -182,8 +188,24 @@ def process_drafts(runtime: Runtime, drafts: list[Draft], stock_client: StockCli
     results = []
     with runtime.session_factory() as session:
         for draft in drafts:
-            results.append(process_draft(runtime, session, draft, stock_client))
+            try:
+                results.append(process_draft(runtime, session, draft, stock_client))
+            except Exception as exc:  # noqa: BLE001 - one bad draft must not stop the batch
+                results.append(record_failure(runtime, session, draft, exc))
     return results
+
+
+@traced("Records a draft that failed unexpectedly so it is visible and can be retried")
+def record_failure(runtime: Runtime, session: Session, draft: Draft, exc: Exception) -> ProcessResult:
+    """Roll back the draft's partial work, audit the failure, report status 'error'. Nothing is stored for
+    the draft, so the next run processes it again (no lost quotes, no half-stored quotes)."""
+    session.rollback()
+    get_logger().exception("[app/services/pipeline.py] record_failure: %s failed: %s", draft.draft_id, exc)
+    audit.record(session, at=runtime.clock.now(), actor=audit.SYSTEM_ACTOR, action="draft.failed", entity_type="draft",
+                 entity_id=draft.draft_id, details={"error": f"{exc.__class__.__name__}: {exc}", "retry": "next run"})
+    session.commit()
+    return ProcessResult(draft_id=draft.draft_id, status="error", net_total=None, effective_discount_pct=None,
+                         approver_id=None, outcome="failed", detail=f"{exc.__class__.__name__}: {exc}")
 
 
 @traced("Lists stored quote ids in processing order", level=logging.DEBUG)

@@ -63,4 +63,4 @@ def draft_stock(draft_id: str, runtime: Runtime = Depends(get_runtime)) -> dict[
 def stock_api_health(runtime: Runtime = Depends(get_runtime)) -> dict[str, Any]:
     """Return reachability of the configured stock API."""
     client: StockClient = runtime.extras["stock_client"]
-    return {"url": client.base_url, **client.health()}
+    return {"url": client.base_url, **client.health(), "circuit": client.circuit_state()}

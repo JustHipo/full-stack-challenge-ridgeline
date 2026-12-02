@@ -9,6 +9,10 @@ Client for Ridgeline's stock API (R-17, T-08 to T-11, D-07 to D-10).
   never guessed. The flags service turns that into "stock unavailable after retries".
 - A part missing from the answer is ``not_found`` (an answer, not an error: never retried).
 - Each reading keeps its ``as_of`` so staleness (> 24 h by default) is judged against the processing clock.
+- A malformed answer (bad JSON, missing fields) counts as a failed attempt and is retried like a 503.
+- Circuit breaker: after ``circuit_failure_threshold`` lookups in a row end unavailable, calls are skipped
+  for ``circuit_cooldown_s`` and parts are marked unavailable at once, so a dead API does not make every
+  draft wait through its retries. The first lookup after the cool-down probes the API again.
 
 The same contract works against the real API: only ``RQA_STOCK_API_URL`` changes.
 """
@@ -94,15 +98,21 @@ class StockClient:
     def __init__(
         self, base_url: str, timeout_s: float = 2.0, max_attempts: int = 3, backoff_base_s: float = 0.25,
         backoff_max_s: float = 2.0, transport: httpx.BaseTransport | None = None,
-        sleep: Callable[[float], None] = time.sleep,
+        sleep: Callable[[float], None] = time.sleep, circuit_failure_threshold: int = 3,
+        circuit_cooldown_s: float = 30.0, monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
-        """``transport`` and ``sleep`` are injectable so tests run instantly and deterministically."""
+        """``transport``, ``sleep`` and ``monotonic`` are injectable so tests run instantly and deterministically."""
         self.base_url = base_url.rstrip("/")
         self.timeout_s = timeout_s
         self.max_attempts = max(1, max_attempts)
         self.backoff_base_s = backoff_base_s
         self.backoff_max_s = backoff_max_s
         self._sleep = sleep
+        self._monotonic = monotonic
+        self.circuit_failure_threshold = max(1, circuit_failure_threshold)
+        self.circuit_cooldown_s = circuit_cooldown_s
+        self._consecutive_failures = 0
+        self._open_until: float | None = None
         self._http = httpx.Client(base_url=self.base_url, timeout=timeout_s, transport=transport)
         self.log = get_logger()
 
@@ -139,6 +149,23 @@ class StockClient:
             raise RetryableStockError(f"HTTP {response.status_code}", retry_after)
         raise ValueError(f"HTTP {response.status_code}: {response.text[:200]}")
 
+    @traced("Validates a 200 body and turns it into readings and not-found parts", level=logging.DEBUG)
+    def parse_batch(self, body: Any, part_numbers: list[str]) -> tuple[dict[str, StockReading], list[str]]:
+        """Raise KeyError/TypeError/ValueError on anything malformed (caller retries); never guess a value."""
+        if not isinstance(body, dict) or not isinstance(body.get("items", []), list):
+            raise ValueError("body is not {items: [...], not_found: [...]}")
+        readings: dict[str, StockReading] = {}
+        for item in body.get("items", []):
+            warehouses = {str(k): int(v) for k, v in item["warehouses"].items()}
+            if any(v < 0 for v in warehouses.values()):
+                raise ValueError(f"negative stock for {item['part_number']}")
+            readings[str(item["part_number"])] = StockReading(
+                part_number=str(item["part_number"]), warehouses=warehouses, as_of=parse_datetime(item["as_of"]),
+            )
+        reported_missing = [str(p) for p in body.get("not_found", [])]
+        answered = set(readings) | set(reported_missing)
+        return readings, reported_missing + [p for p in part_numbers if p not in answered]
+
     @traced("Fetches one chunk of parts with timeout, backoff and retries")
     def _fetch_chunk(self, part_numbers: list[str]) -> StockLookup:
         """Try up to ``max_attempts`` times; on exhaustion mark every part in the chunk unavailable."""
@@ -159,15 +186,13 @@ class StockClient:
             except ValueError as exc:
                 errors.append(f"attempt {attempt}: {exc} (not retried)")
                 break
-            readings = {}
-            for item in body.get("items", []):
-                readings[item["part_number"]] = StockReading(
-                    part_number=item["part_number"],
-                    warehouses={k: int(v) for k, v in item.get("warehouses", {}).items()},
-                    as_of=parse_datetime(item["as_of"]),
-                )
-            answered = set(readings) | set(body.get("not_found", []))
-            not_found = list(body.get("not_found", [])) + [p for p in part_numbers if p not in answered]
+            try:
+                readings, not_found = self.parse_batch(body, part_numbers)
+            except (KeyError, TypeError, ValueError, AttributeError) as exc:
+                errors.append(f"attempt {attempt}: malformed response ({exc.__class__.__name__}: {exc})")
+                if attempt < self.max_attempts:
+                    self._sleep(self.backoff_delay(attempt, None))
+                continue
             return StockLookup(available=True, attempts=attempt, readings=readings, not_found=not_found, errors=errors)
         self.log.error(
             "[app/services/stock_client.py] _fetch_chunk: stock unavailable after %d attempts for %s",
@@ -179,6 +204,11 @@ class StockClient:
     def fetch(self, part_numbers: list[str]) -> StockLookup:
         """Return readings for every part (deduplicated, order kept); never raises for API failures."""
         unique = list(dict.fromkeys(p.strip() for p in part_numbers if p and p.strip()))
+        if self.circuit_is_open():
+            self.log.warning("[app/services/stock_client.py] fetch: circuit open, skipping the stock API for %s", unique)
+            return StockLookup(available=False, attempts=0, unavailable=unique,
+                               errors=[f"circuit open after {self._consecutive_failures} failed lookups in a row; "
+                                       f"retrying the API after the {self.circuit_cooldown_s:g}s cool-down"])
         result = StockLookup(available=True, attempts=0)
         for start in range(0, len(unique), BATCH_LIMIT):
             chunk = self._fetch_chunk(unique[start:start + BATCH_LIMIT])
@@ -188,7 +218,37 @@ class StockClient:
             result.not_found.extend(chunk.not_found)
             result.unavailable.extend(chunk.unavailable)
             result.errors.extend(chunk.errors)
+        self.record_outcome(result.available)
         return result
+
+    @traced("Tells whether the circuit breaker is currently skipping calls", level=logging.DEBUG)
+    def circuit_is_open(self) -> bool:
+        """True during the cool-down; after it, one lookup is let through as a probe."""
+        if self._open_until is None:
+            return False
+        if self._monotonic() >= self._open_until:
+            self._open_until = None
+            return False
+        return True
+
+    @traced("Updates the circuit breaker after a lookup", level=logging.DEBUG)
+    def record_outcome(self, available: bool) -> None:
+        """Reset on success; open the circuit after N unavailable lookups in a row."""
+        if available:
+            self._consecutive_failures = 0
+            return
+        self._consecutive_failures += 1
+        if self._consecutive_failures >= self.circuit_failure_threshold:
+            self._open_until = self._monotonic() + self.circuit_cooldown_s
+            self.log.error("[app/services/stock_client.py] record_outcome: circuit opened for %.0fs after %d failed lookups",
+                           self.circuit_cooldown_s, self._consecutive_failures)
+
+    @traced("Reports the circuit breaker state for the system page")
+    def circuit_state(self) -> dict[str, Any]:
+        """Return open/closed, consecutive failures and seconds left in the cool-down."""
+        remaining = None if self._open_until is None else max(0.0, round(self._open_until - self._monotonic(), 1))
+        return {"open": self.circuit_is_open(), "consecutive_failed_lookups": self._consecutive_failures,
+                "cooldown_remaining_s": remaining, "threshold": self.circuit_failure_threshold}
 
     @traced("Checks the stock API health endpoint once (no retries)")
     def health(self) -> dict[str, Any]:

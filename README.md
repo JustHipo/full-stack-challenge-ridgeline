@@ -40,11 +40,14 @@ The same run is available as `POST /pipeline/run?fresh=true`, and from the demo 
 - Demo page: http://localhost:8000/demo (pick a user at the top, then process, review, approve)
 - Swagger: http://localhost:8000/docs (send `X-User-Id`, for example `S02`, `U01`, `U04` or `U05`)
 
-Run the tests (no server or mock needed: the stock API is faked in-process):
+Run the tests (102: tiers, backup approver, duplicates, pricing, stock retries, roles, concurrency, and
+end-to-end runs that start the real mock on a free port with 0%, 30% and 100% failures and with timeouts):
 
 ```bash
 .venv/bin/pytest -q
 ```
+
+The 5-minute demo script, with what to look for, is in [`docs/DEMO.md`](docs/DEMO.md).
 
 Settings are environment variables listed in `.env.example` (all optional). `RQA_NOW` pins the clock to
 the policy's reference time (2026-10-12 09:30 Central, the default); `RQA_NOW=system` uses the real clock.
@@ -101,7 +104,10 @@ contract prices still reach the right approver, and nobody can move a quote alon
   are retried 3 times in total with exponential backoff (0.25 s, 0.5 s…), honouring
   `retry_after_seconds`, capped at 2 s. A 404 or 400 is an answer and is never retried. When retries
   are exhausted, the quote gets one flag `{line: null, "stock unavailable after retries"}` and continues:
-  never blocked, never guessed. Tuned with `RQA_STOCK_*`.
+  never blocked, never guessed. A malformed answer (bad JSON, missing fields, negative stock) counts as
+  a failed attempt. A circuit breaker opens after 3 failed lookups in a row and skips calls for 30 s, so
+  a dead API costs seconds, not minutes; the next call after the cool-down probes it. Tuned with
+  `RQA_STOCK_*`.
 - **Stale or unavailable data:** stock readings older than 24 h are flagged per line (RL107944 is 49.5 h
   old in the sample). A reporting export older than 36 h flags every quote: the sample export is
   31.5 h old, so not stale, and the age is shown in `/system/info` and on the demo page. Unknown
@@ -109,9 +115,13 @@ contract prices still reach the right approver, and nobody can move a quote alon
 - **Duplicates:** DQ-24110 ("resubmitted after a timeout") is reported as `duplicate_of: DQ-24102`
   with no second approval request. Processing is idempotent on `draft_id`, so a re-run never doubles
   quotes or audit entries.
-- **Double approvals and lost updates:** every quote has a `version`. Actions may send
-  `expected_version`, and a stale one gets 409. A step that is no longer pending can't be approved
-  again. Each draft is stored in a single transaction, so a crash can't leave half a quote.
+- **Double approvals and lost updates:** every quote has a `version`, and every update is
+  `UPDATE … WHERE version = <the one I read>` (optimistic locking in the database). Two people clicking
+  at once: one wins, the other gets 409 (tested with eight threads). Actions may also send
+  `expected_version`.
+- **No lost or half-stored quotes:** each draft is stored in one transaction. An unexpected error in one
+  draft is rolled back and audited (`draft.failed`), and the batch continues; the next run processes it
+  again. Two workers storing the same draft keep one copy.
 - **Roles:** `X-User-Id` identifies the caller (401 without it, 403 if unknown). Only a quote specialist
   other than the preparer can give the specialist sign-off. Only the routed approver, with backups already
   applied, can approve the next step: when Tom Becker (U02) is out, Grant Holloway (U04) approves, and
@@ -165,7 +175,7 @@ flowchart LR
   - SSO in place of the header stub.
   - Postgres and Alembic.
   - A queue-based intake from the extraction service.
-  - A circuit breaker and a per-part cache for the stock API.
+  - A per-part stock cache (readings are hourly) and a shared circuit breaker across workers.
   - A rule-change admin flow with review and hot reload.
   - Notifications and escalation for quotes waiting too long (stubbed out today).
   - A proper review UI, plus load and failure testing with the real stock API.

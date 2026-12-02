@@ -68,6 +68,8 @@ change thresholds, tiers and windows there without a code release.
 | T-15 | Boundaries: "15% or less", "over 25%", "under $25,000", "$25,000 or more" | S1 table | Comparison operators are explicit in the YAML (`gt`, `gte`) and tested at the edge | 3 |
 | T-16 | Timezones: drafts are `-05:00`, the policy speaks Central time | S1, S5 | All times are timezone-aware; "today" is computed in `America/Chicago` | 1 |
 | T-17 | Enough stock in total but no single warehouse covers the quantity (e.g. DQ-24106 L1: 40 motors, max 18 per warehouse) | `stock_fixture.json` | Not a policy flag (rule 9 only covers zero everywhere). Shown as information in the stock data, not flagged (see D-12) | 2 |
+| T-19 | The mock's 10% of 503s come with `retry_after_seconds: 2`; a slow or dead API would make every draft wait | S3 | Capped backoff + circuit breaker (D-36); e2e tested at 30% and 100% failure | 7 |
+| T-20 | Two people approving the same quote at the same moment | S2 Part 3 | Optimistic lock in the DB (D-34); eight-thread test | 7 |
 | T-18 | `prepared_by` is a specialist (S01-S03): risk of the preparer approving their own quote | `draft_quotes.json` | Four-eyes: the preparer cannot give the specialist sign-off (D-20) | 5 |
 
 ## 4. Expected routing for the sample drafts
@@ -127,6 +129,12 @@ A random 503 burst that outlasts the retries adds `{line: null, reason: "stock u
 | D-31 | Double approvals and lost updates | Locks / optimistic version | Optimistic `version` on every quote: actions may send `expected_version` (409 if stale), and a step that is no longer pending cannot be approved again | Claude | S2 Part 3 |
 | D-32 | Can the original approver act once a backup is assigned? | Both / only the routed one | Only the routed approver (U04 for Tom's quotes); U02 is refused even if they come back early. Production: reroute on return | Claude | S2 Part 3 "only the routed approver" |
 | D-33 | Monitoring in the demo | Nothing / computed metrics | `GET /metrics`: by status and tier, flagged share, draft-to-approval minutes, waiting queue, stock retries | Claude | S2 Part 4 |
+| D-34 | Double approvals: check in code or in the database? | Python check only / DB optimistic lock / row locks | DB optimistic lock (`version_id_col`): the UPDATE only matches the version that was read; a race ends in 409, never in two approvals | Claude | S2 Part 3 |
+| D-35 | A malformed stock answer (200 with a broken body) | Crash / use what parses / retry | Count it as a failed attempt and retry; when exhausted, unavailable. Never use partial or impossible data (negative stock) | Claude | R-17 |
+| D-36 | Stock API completely down | Every draft waits for its retries / circuit breaker | Circuit breaker: after 3 unavailable lookups in a row, skip calls for 30 s and flag at once; the first call after the cool-down probes (env `RQA_STOCK_CIRCUIT_*`) | Claude | S2 Part 3 |
+| D-37 | An unexpected error while processing one draft | Stop the batch / isolate | Roll back that draft only, audit `draft.failed`, report `status: error` for it, continue; it is processed again on the next run | Claude | S2 Part 3 "lost quotes" |
+| D-38 | Two workers store the same draft at once | Crash / keep one | The primary key keeps one copy; the loser reports `already_processed` | Claude | S2 Part 3 |
+| D-39 | End-to-end tests | Fake transport only / real mock | Both: unit tests use an in-process fake; e2e tests start the real `mock_stock_api.py` on a free port (healthy, 30% 503, 100% 503, 800 ms latency) | Claude | S2 Deliverable 2 |
 
 ## 6. Stubs and their production version
 
