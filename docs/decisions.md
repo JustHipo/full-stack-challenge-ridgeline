@@ -114,6 +114,13 @@ A random 503 burst that outlasts the retries adds `{line: null, reason: "stock u
 | D-18 | Ports and DB for live tests | | Claude: API 8100, mock 8180, `var/claude/`. Juan: 8000, 8080, `var/` | Juan | Juan's prompt |
 | D-19 | Product status (discontinued / replaced_by) | Ignore / flag | Expose in the line pricing; no draft uses a discontinued part today | Claude | S4 |
 | D-20 | Can the preparer (`prepared_by`) give the specialist sign-off? | Yes / no (four-eyes) | No: another quote specialist must sign off; the API rejects the preparer | Juan (Q-01) | Juan in this file |
+| D-21 | What "received in the last 24 hours" is measured from | Processing time / draft `created_at` | The draft's `created_at` (when the extraction team produced it): the original must be at most 24 h older than the new draft. Same lines = same (part, quantity, unit) ignoring order and line numbers | Claude | S1 §11, S5 |
+| D-22 | Audit timestamps | Wall clock / processing clock | `at` uses the processing clock (reproducible demo); the real time is kept in `details.wall_clock` | Claude | S1 §12 |
+| D-23 | A draft that cannot be priced (unknown customer) | Guess / drop silently / reject visibly | Not stored; audit `draft.rejected`; status `rejected` in the results (never happens with the sample data) | Claude | R-02 |
+| D-24 | Is detecting a duplicate an "action" to audit? | No record at all / audit only | One audit event `draft.duplicate_detected` (no quote, no approval request, no stock call), written once even on re-runs. Keeps "record every action" (R-16) while honouring Q-02 | Claude, for Juan to confirm | S1 §11-12 |
+| D-25 | Re-running the pipeline | Reprocess / idempotent | Idempotent on `draft_id`: stored quotes are returned as they are, nothing is re-priced or re-audited | Claude | S2 Part 3 (lost/double quotes) |
+| D-26 | Starting the demo over | Delete the DB by hand / reset endpoint | `POST /pipeline/run?fresh=true` (or `process_samples.py --fresh`) empties the app store, only when the clock is fixed, so real data can never be wiped | Claude | Demo |
+| D-27 | Who gets the specialist step | Assign one person / pool | A pool: any in-office quote specialist except the preparer (D-20); the approver step waits until the specialist signs off | Claude | S1 §1 |
 
 ## 6. Stubs and their production version
 

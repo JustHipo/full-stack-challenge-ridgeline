@@ -10,7 +10,7 @@ from typing import AsyncIterator
 
 from fastapi import FastAPI
 
-from app.api import pricing, reference, stock, system
+from app.api import pipeline, pricing, reference, routing, stock, system
 from app.core.logging import traced
 from app.core.runtime import Runtime, build_runtime
 from app.core.settings import Settings, get_settings
@@ -48,7 +48,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
 
     app = FastAPI(
         title="Ridgeline Quote Approvals",
-        version="0.2.0",
+        version="0.4.0",
         description=(
             "Prices draft quotes from the read-only reporting export, checks stock through the stock API "
             "and routes every quote for human approval. Rules: config/approval_rules.yaml. "
@@ -60,6 +60,8 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
     app.include_router(reference.router)
     app.include_router(pricing.router)
     app.include_router(stock.router)
+    app.include_router(routing.router)
+    app.include_router(pipeline.router)
     return app
 
 

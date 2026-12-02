@@ -92,3 +92,43 @@ def api(runtime: Runtime, make_stock_client: Callable[..., StockClient]) -> Iter
 
 
 __all__ = ["attach_stock_client", "fixture_handler"]
+
+
+@pytest.fixture
+def make_runtime(settings: Settings, tmp_path: Path) -> Iterator[Callable[..., Runtime]]:
+    """Factory: a Runtime over a COPY of the export with approvers.csv rows changed or the clock moved.
+
+    ``approver_changes`` maps approver_id to the column values to override, e.g.
+    ``{"U05": {"out_of_office_from": "2026-10-12", "out_of_office_to": "2026-10-13"}}``.
+    """
+    import csv
+    import shutil
+
+    built: list[Runtime] = []
+
+    def factory(approver_changes: dict[str, dict[str, str]] | None = None, now: str | None = None) -> Runtime:
+        """Copy the export, apply changes, build the Runtime."""
+        export = tmp_path / f"export_{len(built)}"
+        shutil.copytree(DATA_PACK / "reporting_db", export)
+        if approver_changes:
+            path = export / "approvers.csv"
+            rows = list(csv.DictReader(path.open()))
+            for row in rows:
+                row.update(approver_changes.get(row["approver_id"], {}))
+            with path.open("w", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+                writer.writeheader()
+                writer.writerows(rows)
+        custom = settings.model_copy(update={
+            "reporting_export_dir": export,
+            "reporting_db_path": tmp_path / f"reporting_{len(built)}.sqlite",
+            "app_db_url": f"sqlite:///{tmp_path / f'app_{len(built)}.sqlite'}",
+            **({"now": now} if now else {}),
+        })
+        rt = build_runtime(custom, rebuild_reporting=True)
+        built.append(rt)
+        return rt
+
+    yield factory
+    for rt in built:
+        rt.close()

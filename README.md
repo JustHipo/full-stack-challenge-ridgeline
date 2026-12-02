@@ -24,6 +24,14 @@ Start the mock stock API (port 8080) and the service (port 8000):
 ./scripts/run_api.sh
 ```
 
+Process the sample drafts and write `outputs/routing_results.json` (needs the mock running):
+
+```bash
+.venv/bin/python scripts/process_samples.py --fresh
+```
+
+Or through the API: `POST /pipeline/run?fresh=true` in Swagger (http://localhost:8000/docs).
+
 Run the tests:
 
 ```bash

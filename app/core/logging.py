@@ -83,6 +83,31 @@ def traced(what: str, level: int = logging.INFO) -> Callable[[F], F]:
             _copy_resolved_signature(func, async_wrapper)
             return async_wrapper  # type: ignore[return-value]
 
+        if inspect.isgeneratorfunction(func):
+
+            @functools.wraps(func)
+            def gen_wrapper(*args: Any, **kwargs: Any) -> Any:
+                """Generator variant (e.g. FastAPI yield dependencies): log, then delegate."""
+                logger.log(level, "[%s] %s: %s", location, name, what)
+                return (yield from func(*args, **kwargs))
+
+            gen_wrapper.__traced__ = what  # type: ignore[attr-defined]
+            _copy_resolved_signature(func, gen_wrapper)
+            return gen_wrapper  # type: ignore[return-value]
+
+        if inspect.isasyncgenfunction(func):
+
+            @functools.wraps(func)
+            async def agen_wrapper(*args: Any, **kwargs: Any) -> Any:
+                """Async generator variant (e.g. lifespan): log, then re-yield every item."""
+                logger.log(level, "[%s] %s: %s", location, name, what)
+                async for item in func(*args, **kwargs):
+                    yield item
+
+            agen_wrapper.__traced__ = what  # type: ignore[attr-defined]
+            _copy_resolved_signature(func, agen_wrapper)
+            return agen_wrapper  # type: ignore[return-value]
+
         @functools.wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             """Sync variant: log, then call the wrapped function."""
