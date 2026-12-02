@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Local runtime data (SQLite files, Claude's live-test data)
+var/
+
+# Secrets and local settings
+.env
+
+# OS and archives
+.DS_Store
+*.zip

@@ -1,0 +1,56 @@
+# Ridgeline quote approval rules (source: data-pack_platform/approval_rules.md).
+# Ridgeline can change this file without a code release; the service validates it at startup
+# (app/core/rules.py) and refuses to start on an invalid file. Rule IDs refer to docs/decisions.md.
+version: 1
+
+# "Today" and out-of-office dates are evaluated in this timezone (T-16).
+timezone: America/Chicago
+
+specialist:
+  # R-01: a quote specialist signs off every quote, even when no manager approval is needed.
+  role: quote_specialist
+
+# R-07..R-09. Evaluated top to bottom; the first tier whose conditions match wins, so the most senior
+# tier goes first. A tier matches when ANY of its conditions is true. The last tier must have no
+# conditions (default). Operators: gt, gte, lt, lte. Fields: effective_discount_pct, net_total.
+tiers:
+  - name: vp_sales
+    approver_role: vp_sales
+    match_customer_region: false
+    when_any:
+      - { field: effective_discount_pct, op: gt, value: 25 }
+  - name: regional_manager
+    approver_role: regional_manager
+    match_customer_region: true
+    when_any:
+      - { field: effective_discount_pct, op: gt, value: 15 }
+      - { field: net_total, op: gte, value: 25000 }
+  - name: specialist_only
+    approver_role: null
+    match_customer_region: false
+    when_any: []
+
+backups:
+  # R-10: route to backup_approver_id when the approver is out of office today.
+  # Follow the chain while the backup is also out, at most this many hops (D-15).
+  max_hops: 3
+  # Juan: the VP has no backup; if the VP is out the quote stays with the VP and is flagged.
+  roles_without_backup: [vp_sales]
+
+specialist_review:
+  # R-11: lines strictly below this confidence go to a specialist first.
+  min_extraction_confidence: 0.85
+  # R-13: stock readings older than this are flagged.
+  stock_max_age_hours: 24
+  # R-14: a reporting export older than this is flagged.
+  reporting_export_max_age_hours: 36
+  # R-04: expired contract price -> list price and a line flag.
+  flag_expired_contract: true
+
+duplicates:
+  # R-15: same rfq_id and same lines within this window is a duplicate.
+  window_hours: 24
+
+money:
+  # D-06: exact Decimal internally; values shown to people are truncated (never rounded).
+  display_decimals: 2
